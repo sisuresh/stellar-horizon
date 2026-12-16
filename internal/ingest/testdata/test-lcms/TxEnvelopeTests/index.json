@@ -1,5 +1,24 @@
 {
+   "1e54d13f3c68a8df" : "V2 envelope with keyed signatures|protocol version 31|fee bumps|V2 outer, V1 inner",
    "33b31b8901ef27e4" : "txset_-_correct_apply_order",
+   "4e542c8415809798" : "V2 envelope with keyed signatures|protocol version 31|fee bumps|legacy outer, V1 inner",
+   "693d5bcea07269f4" : "V2 envelope with keyed signatures|protocol version 31|keyed signature of a key that is not a signer|next to the right signature",
+   "6d40264099bb1837" : "V2 envelope with keyed signatures|protocol version 31|fee bumps|legacy outer, V2 inner",
+   "705927ebbecf0f4c" : "V2 envelope with keyed signatures|protocol version 31|corrupted keyed signature",
+   "843e4e2724e4a776" : "V2 envelope with keyed signatures|protocol version 31|fee bumps|V2 outer with legacy arm signature",
    "8a618c6bf87583c8" : "soroban_transaction_validation-protocol_version_26-footprint_limit-read-only_key_over_size_limit",
-   "c5e8f50805e3d276" : "soroban_transaction_validation-protocol_version_26-footprint_limit-read-write_key_over_size_limit"
+   "90ad75f409b6493e" : "V2 envelope with keyed signatures|protocol version 31|pre-auth signer with no signatures",
+   "949a7b3f685f8934" : "V2 envelope with keyed signatures|protocol version 31|master key keyed signature",
+   "976e00c54669cca7" : "V2 envelope with keyed signatures|protocol version 31|fee bumps|V2 outer, V2 inner",
+   "b43fa8527e35dfe7" : "V2 envelope with keyed signatures|protocol version 31|multisig with mixed legacy and keyed signatures|keyed master + legacy second signer",
+   "b672266f83b5e341" : "V2 envelope with keyed signatures|protocol version 31|keyed signature signs the V1 hash, not another",
+   "b6ec1385c7be38a8" : "V2 envelope with keyed signatures|protocol version 31|legacy arm in a V2 envelope",
+   "bc60577dd2ff34d9" : "V2 envelope with keyed signatures|protocol version 31|fee bumps|V2 outer, inner signature missing",
+   "bf50883cc65844d3" : "V2 envelope with keyed signatures|protocol version 31|multisig with mixed legacy and keyed signatures|same signer legacy and keyed does not count twice",
+   "c5e8f50805e3d276" : "soroban_transaction_validation-protocol_version_26-footprint_limit-read-write_key_over_size_limit",
+   "e055e87aba0cbde2" : "V2 envelope with keyed signatures|protocol version 31|hash-x signer through the legacy arm",
+   "e74ad9632b658b34" : "V2 envelope with keyed signatures|protocol version 31|keyed signature of a key that is not a signer|alone",
+   "eec81edbb33dfccb" : "V2 envelope with keyed signatures|protocol version 31|multisig with mixed legacy and keyed signatures|legacy master + keyed second signer",
+   "f867f2548010dcf9" : "V2 envelope with keyed signatures|protocol version 31|same signer supplying both legacy and keyed is extra",
+   "fe2c67bb60f99037" : "V2 envelope with keyed signatures|protocol version 31|one key authorizes tx source and an op source"
 }

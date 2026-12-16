@@ -2,6 +2,8 @@ package ingest
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/hex"
 	"io"
 	"os"
 	"path/filepath"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/stellar/go-stellar-sdk/ingest"
 	"github.com/stellar/go-stellar-sdk/protocols/horizon/effects"
 	"github.com/stellar/go-stellar-sdk/xdr"
 	"github.com/stellar/stellar-horizon/internal/db2"
@@ -216,4 +219,113 @@ func TestCoreLCMMuxedContractDestination(t *testing.T) {
 			}
 		})
 	}
+}
+
+func expectedSignatures(sigs []xdr.TransactionSignature) []string {
+	out := make([]string, len(sigs))
+	for i, sig := range sigs {
+		if keyed, ok := sig.GetEd25519(); ok {
+			out[i] = base64.StdEncoding.EncodeToString(keyed.Signature[:])
+		} else {
+			out[i] = base64.StdEncoding.EncodeToString(sig.MustLegacy().Signature)
+		}
+	}
+	return out
+}
+
+func requireSignatures(t *testing.T, want []string, got []string) {
+	if len(want) == 0 {
+		require.Empty(t, got)
+	} else {
+		require.Equal(t, want, got)
+	}
+}
+
+// TestCoreLCMV2Envelopes checks the stored transaction rows of the CAP-0091
+// V2 and fee-bump V2 envelopes in the captured meta.
+func TestCoreLCMV2Envelopes(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join(coreTestLCMDir, "*", "*.xdr"))
+	require.NoError(t, err)
+
+	seen := map[string]int{}
+	for _, path := range files {
+		var txs []ingest.LedgerTransaction
+		for _, lcm := range readLedgerCloseMetasFromFile(t, path) {
+			reader, err := ingest.NewLedgerTransactionReaderFromLedgerCloseMeta(coreTestNetworkPassphrase, lcm)
+			require.NoError(t, err)
+			for {
+				tx, err := reader.Read()
+				if err == io.EOF {
+					break
+				}
+				require.NoError(t, err)
+				env := tx.Envelope
+				if env.Type == xdr.EnvelopeTypeEnvelopeTypeTxV2 || env.Type == xdr.EnvelopeTypeEnvelopeTypeTxFeeBumpV2 ||
+					(env.Type == xdr.EnvelopeTypeEnvelopeTypeTxFeeBump && env.FeeBump.Tx.InnerTx.Type == xdr.EnvelopeTypeEnvelopeTypeTxV2) {
+					txs = append(txs, tx)
+				}
+			}
+		}
+		if len(txs) == 0 {
+			continue
+		}
+
+		rel, err := filepath.Rel(coreTestLCMDir, path)
+		require.NoError(t, err)
+		t.Run(rel, func(t *testing.T) {
+			historyQ := ingestCoreLCMFile(t, path)
+			for _, tx := range txs {
+				env := tx.Envelope
+				var row history.Transaction
+				require.NoError(t, historyQ.TransactionByHash(context.Background(), &row,
+					hex.EncodeToString(tx.Result.TransactionHash[:])))
+				sourceAccount := env.SourceAccount()
+				require.Equal(t, sourceAccount.ToAccountId().Address(), row.Account)
+
+				if !env.IsFeeBump() {
+					seen["v2"]++
+					requireSignatures(t, expectedSignatures(env.V2.Signatures), row.Signatures)
+					require.False(t, row.InnerTransactionHash.Valid)
+					require.Empty(t, row.InnerSignatures)
+					continue
+				}
+
+				var fb xdr.FeeBumpTransaction
+				var outer []xdr.TransactionSignature
+				if env.Type == xdr.EnvelopeTypeEnvelopeTypeTxFeeBumpV2 {
+					seen["fee bump v2"]++
+					fb, outer = env.FeeBumpV2.Tx, env.FeeBumpV2.Signatures
+				} else {
+					seen["fee bump, v2 inner"]++
+					fb = env.FeeBump.Tx
+					for i := range env.FeeBump.Signatures {
+						outer = append(outer, xdr.TransactionSignature{
+							Type:   xdr.TransactionSignatureTypeTxSignatureLegacy,
+							Legacy: &env.FeeBump.Signatures[i],
+						})
+					}
+				}
+				var inner []xdr.TransactionSignature
+				if fb.InnerTx.Type == xdr.EnvelopeTypeEnvelopeTypeTxV2 {
+					inner = fb.InnerTx.V2.Signatures
+				} else {
+					for i := range fb.InnerTx.V1.Signatures {
+						inner = append(inner, xdr.TransactionSignature{
+							Type:   xdr.TransactionSignatureTypeTxSignatureLegacy,
+							Legacy: &fb.InnerTx.V1.Signatures[i],
+						})
+					}
+				}
+				innerHash := tx.Result.InnerHash()
+				require.Equal(t, hex.EncodeToString(innerHash[:]), row.InnerTransactionHash.String)
+				require.Equal(t, fb.FeeSource.ToAccountId().Address(), row.FeeAccount.String)
+				require.Equal(t, int64(fb.Fee), row.NewMaxFee.Int64)
+				requireSignatures(t, expectedSignatures(outer), row.Signatures)
+				requireSignatures(t, expectedSignatures(inner), row.InnerSignatures)
+			}
+		})
+	}
+	require.NotZero(t, seen["v2"], "no V2 envelope in the captured meta")
+	require.NotZero(t, seen["fee bump v2"], "no fee-bump V2 envelope in the captured meta")
+	require.NotZero(t, seen["fee bump, v2 inner"], "no fee bump with a V2 inner in the captured meta")
 }
