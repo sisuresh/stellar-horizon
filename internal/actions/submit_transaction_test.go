@@ -243,7 +243,7 @@ func TestExtractEnvelopeInfoRandomEnvelopes(t *testing.T) {
 		require.Equal(t, hex.EncodeToString(hash[:]), info.hash, "iteration %d", i)
 		types[envelope.Type]++
 	}
-	require.Len(t, types, 3)
+	require.Len(t, types, 5)
 }
 
 func TestSubmissionSorobanDiagnosticEvents(t *testing.T) {

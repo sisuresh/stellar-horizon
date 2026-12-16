@@ -1,6 +1,9 @@
 package history
 
 import (
+	"bytes"
+	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"math"
 	"testing"
@@ -275,4 +278,123 @@ func TestTransactionToMap_Preconditions(t *testing.T) {
 	assert.Equal(t, null.StringFrom(fmt.Sprint(uint64(math.MaxUint64))), row.MinAccountSequenceAge)
 	assert.Equal(t, null.IntFrom(3), row.MinAccountSequenceLedgerGap)
 	assert.Equal(t, pq.StringArray{signerKey.Address()}, row.ExtraSigners)
+}
+
+func TestTransactionToRowV2Envelopes(t *testing.T) {
+	source := xdr.MustMuxedAddress("GD6WNNTW664WH7FXC5RUMUTF7P5QSURC2IT36VOQEEGFZ4UWUEQGECAL")
+	feeSource := xdr.MustMuxedAddress("GCE4HENKZ3ZIHQY4VEYCVX5ZE5LNDIN3FH4MHZCWFKXQZGQIOGAO77CN")
+	legacy := xdr.DecoratedSignature{Hint: xdr.SignatureHint{1, 2, 3, 4}, Signature: bytes.Repeat([]byte{0xaa}, 64)}
+	keyed := xdr.Ed25519KeyedSignature{Ed25519: xdr.Uint256{7}}
+	copy(keyed.Signature[:], bytes.Repeat([]byte{0xbb}, 64))
+	mixed := []xdr.TransactionSignature{
+		{Type: xdr.TransactionSignatureTypeTxSignatureLegacy, Legacy: &legacy},
+		{Type: xdr.TransactionSignatureTypeTxSignatureEd25519, Ed25519: &keyed},
+	}
+	legacyOnly := []xdr.TransactionSignature{{Type: xdr.TransactionSignatureTypeTxSignatureLegacy, Legacy: &legacy}}
+	b64 := func(b byte) string { return base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{b}, 64)) }
+	wantMixed := pq.StringArray{b64(0xaa), b64(0xbb)}
+	wantLegacy := pq.StringArray{b64(0xaa)}
+
+	innerTx := xdr.Transaction{SourceAccount: source, Fee: 100, SeqNum: 1}
+	v1Inner := xdr.FeeBumpTransactionInnerTx{
+		Type: xdr.EnvelopeTypeEnvelopeTypeTx,
+		V1:   &xdr.TransactionV1Envelope{Tx: innerTx, Signatures: []xdr.DecoratedSignature{legacy}},
+	}
+	v2Inner := xdr.FeeBumpTransactionInnerTx{
+		Type: xdr.EnvelopeTypeEnvelopeTypeTxV2,
+		V2:   &xdr.TransactionV2Envelope{Tx: innerTx, Signatures: mixed},
+	}
+	feeBump := func(inner xdr.FeeBumpTransactionInnerTx) xdr.FeeBumpTransaction {
+		return xdr.FeeBumpTransaction{FeeSource: feeSource, Fee: 400, InnerTx: inner}
+	}
+	meta := xdr.TransactionMeta{
+		V:          1,
+		Operations: &[]xdr.OperationMeta{},
+		V1:         &xdr.TransactionMetaV1{TxChanges: []xdr.LedgerEntryChange{}, Operations: []xdr.OperationMeta{}},
+	}
+	feeBumpResult := xdr.TransactionResultPair{
+		TransactionHash: xdr.Hash{1, 2, 3},
+		Result: xdr.TransactionResult{Result: xdr.TransactionResultResult{
+			Code: xdr.TransactionResultCodeTxFeeBumpInnerSuccess,
+			InnerResultPair: &xdr.InnerTransactionResultPair{
+				TransactionHash: xdr.Hash{3, 2, 1},
+				Result: xdr.InnerTransactionResult{Result: xdr.InnerTransactionResultResult{
+					Results: &[]xdr.OperationResult{},
+				}},
+			},
+		}},
+	}
+	innerHash := xdr.Hash{3, 2, 1}
+
+	t.Run("v2", func(t *testing.T) {
+		row, err := transactionToRow(ingest.LedgerTransaction{
+			Index: 1,
+			Envelope: xdr.TransactionEnvelope{
+				Type: xdr.EnvelopeTypeEnvelopeTypeTxV2,
+				V2:   &xdr.TransactionV2Envelope{Tx: innerTx, Signatures: mixed},
+			},
+			Result: xdr.TransactionResultPair{
+				TransactionHash: xdr.Hash{1, 2, 3},
+				Result: xdr.TransactionResult{Result: xdr.TransactionResultResult{
+					Code:    xdr.TransactionResultCodeTxSuccess,
+					Results: &[]xdr.OperationResult{},
+				}},
+			},
+			UnsafeMeta: meta,
+		}, 20, xdr.NewEncodingBuffer())
+		assert.NoError(t, err)
+		assert.Equal(t, source.Address(), row.Account)
+		assert.Equal(t, int64(100), row.MaxFee)
+		assert.Equal(t, wantMixed, row.Signatures)
+		assert.Nil(t, row.InnerSignatures)
+		assert.False(t, row.InnerTransactionHash.Valid)
+		assert.False(t, row.FeeAccount.Valid)
+	})
+
+	for _, tc := range []struct {
+		name         string
+		envelope     xdr.TransactionEnvelope
+		outer, inner pq.StringArray
+	}{
+		{
+			name: "legacy fee bump, v2 inner",
+			envelope: xdr.TransactionEnvelope{
+				Type:    xdr.EnvelopeTypeEnvelopeTypeTxFeeBump,
+				FeeBump: &xdr.FeeBumpTransactionEnvelope{Tx: feeBump(v2Inner), Signatures: []xdr.DecoratedSignature{legacy}},
+			},
+			outer: wantLegacy, inner: wantMixed,
+		},
+		{
+			name: "v2 fee bump, v1 inner",
+			envelope: xdr.TransactionEnvelope{
+				Type:      xdr.EnvelopeTypeEnvelopeTypeTxFeeBumpV2,
+				FeeBumpV2: &xdr.FeeBumpTransactionV2Envelope{Tx: feeBump(v1Inner), Signatures: mixed},
+			},
+			outer: wantMixed, inner: wantLegacy,
+		},
+		{
+			name: "v2 fee bump, v2 inner",
+			envelope: xdr.TransactionEnvelope{
+				Type:      xdr.EnvelopeTypeEnvelopeTypeTxFeeBumpV2,
+				FeeBumpV2: &xdr.FeeBumpTransactionV2Envelope{Tx: feeBump(v2Inner), Signatures: legacyOnly},
+			},
+			outer: wantLegacy, inner: wantMixed,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row, err := transactionToRow(ingest.LedgerTransaction{
+				Index:      1,
+				Envelope:   tc.envelope,
+				Result:     feeBumpResult,
+				UnsafeMeta: meta,
+			}, 20, xdr.NewEncodingBuffer())
+			assert.NoError(t, err)
+			assert.Equal(t, source.Address(), row.Account)
+			assert.Equal(t, feeSource.Address(), row.FeeAccount.String)
+			assert.Equal(t, null.IntFrom(400), row.NewMaxFee)
+			assert.Equal(t, null.StringFrom(hex.EncodeToString(innerHash[:])), row.InnerTransactionHash)
+			assert.Equal(t, tc.outer, row.Signatures)
+			assert.Equal(t, tc.inner, row.InnerSignatures)
+		})
+	}
 }

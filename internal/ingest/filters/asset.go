@@ -167,7 +167,7 @@ func (f *assetFilter) matchEnvelope(transaction ingest.LedgerTransaction) bool {
 			return true
 		}
 	}
-	return f.matchFootprint(transaction.Envelope)
+	return f.matchFootprint(transaction)
 }
 
 // matchOperation reads every asset an operation body names.
@@ -269,20 +269,12 @@ func (f *assetFilter) matchContractPreimage(preimage *xdr.ContractIdPreimage) bo
 // ExtendFootprintTTL and RestoreFootprint on the entries of a whitelisted
 // Stellar Asset Contract. Those operations write only TTL entries to the meta
 // before protocol 23, and a TTL entry carries only a key hash.
-func (f *assetFilter) matchFootprint(envelope xdr.TransactionEnvelope) bool {
-	var ext *xdr.TransactionExt
-	switch envelope.Type {
-	case xdr.EnvelopeTypeEnvelopeTypeTx:
-		ext = &envelope.V1.Tx.Ext
-	case xdr.EnvelopeTypeEnvelopeTypeTxFeeBump:
-		ext = &envelope.FeeBump.Tx.InnerTx.V1.Tx.Ext
-	default:
+func (f *assetFilter) matchFootprint(transaction ingest.LedgerTransaction) bool {
+	sorobanData, ok := transaction.GetSorobanData()
+	if !ok {
 		return false
 	}
-	if ext.SorobanData == nil {
-		return false
-	}
-	footprint := &ext.SorobanData.Resources.Footprint
+	footprint := &sorobanData.Resources.Footprint
 	return f.matchLedgerKeys(footprint.ReadOnly) || f.matchLedgerKeys(footprint.ReadWrite)
 }
 

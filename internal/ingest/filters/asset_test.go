@@ -186,23 +186,44 @@ func getAssetTestV0Tx(t *testing.T, issuer string) ingest.LedgerTransaction {
 	}
 }
 
+func feeBumpOf(inner ingest.LedgerTransaction) xdr.FeeBumpTransaction {
+	innerTx := xdr.FeeBumpTransactionInnerTx{Type: xdr.EnvelopeTypeEnvelopeTypeTx, V1: inner.Envelope.V1}
+	if inner.Envelope.Type == xdr.EnvelopeTypeEnvelopeTypeTxV2 {
+		innerTx = xdr.FeeBumpTransactionInnerTx{Type: xdr.EnvelopeTypeEnvelopeTypeTxV2, V2: inner.Envelope.V2}
+	}
+	return xdr.FeeBumpTransaction{
+		FeeSource: xdr.MustMuxedAddress("GD6WNNTW664WH7FXC5RUMUTF7P5QSURC2IT36VOQEEGFZ4UWUEQGECAL"),
+		Fee:       2000,
+		InnerTx:   innerTx,
+	}
+}
+
 func wrapInFeeBump(inner ingest.LedgerTransaction) ingest.LedgerTransaction {
 	return ingest.LedgerTransaction{
 		Result: inner.Result,
 		Envelope: xdr.TransactionEnvelope{
-			Type: xdr.EnvelopeTypeEnvelopeTypeTxFeeBump,
-			FeeBump: &xdr.FeeBumpTransactionEnvelope{
-				Tx: xdr.FeeBumpTransaction{
-					FeeSource: xdr.MustMuxedAddress("GD6WNNTW664WH7FXC5RUMUTF7P5QSURC2IT36VOQEEGFZ4UWUEQGECAL"),
-					Fee:       2000,
-					InnerTx: xdr.FeeBumpTransactionInnerTx{
-						Type: xdr.EnvelopeTypeEnvelopeTypeTx,
-						V1:   inner.Envelope.V1,
-					},
-				},
-			},
+			Type:    xdr.EnvelopeTypeEnvelopeTypeTxFeeBump,
+			FeeBump: &xdr.FeeBumpTransactionEnvelope{Tx: feeBumpOf(inner)},
 		},
 	}
+}
+
+func wrapInFeeBumpV2(inner ingest.LedgerTransaction) ingest.LedgerTransaction {
+	return ingest.LedgerTransaction{
+		Result: inner.Result,
+		Envelope: xdr.TransactionEnvelope{
+			Type:      xdr.EnvelopeTypeEnvelopeTypeTxFeeBumpV2,
+			FeeBumpV2: &xdr.FeeBumpTransactionV2Envelope{Tx: feeBumpOf(inner)},
+		},
+	}
+}
+
+func asV2(tx ingest.LedgerTransaction) ingest.LedgerTransaction {
+	tx.Envelope = xdr.TransactionEnvelope{
+		Type: xdr.EnvelopeTypeEnvelopeTypeTxV2,
+		V2:   &xdr.TransactionV2Envelope{Tx: tx.Envelope.V1.Tx},
+	}
+	return tx
 }
 
 func TestAssetFilterMatchesFeeBumpInnerOperations(t *testing.T) {
@@ -221,6 +242,15 @@ func TestAssetFilterMatchesFeeBumpInnerOperations(t *testing.T) {
 	tt.NoError(err)
 	tt.True(isEnabled)
 	tt.True(result)
+
+	for name, tx := range map[string]ingest.LedgerTransaction{
+		"v2":                    asV2(getAssetTestV1Tx(t, issuer)),
+		"v2 fee bump, v2 inner": wrapInFeeBumpV2(asV2(getAssetTestV1Tx(t, issuer))),
+	} {
+		_, result, err = filter.FilterTransaction(ctx, tx)
+		tt.NoError(err, name)
+		tt.True(result, name)
+	}
 }
 
 func TestAssetFilterDoesNotAllowFeeBumpWhenNoMatch(t *testing.T) {
@@ -805,6 +835,16 @@ func TestAssetFilterMatchesSorobanFootprint(t *testing.T) {
 	_, include, err = filter.FilterTransaction(context.Background(), wrapInFeeBump(extendTTL(sacContractID(t, usdc))))
 	tt.NoError(err)
 	tt.True(include, "fee-bump")
+	for name, tx := range map[string]ingest.LedgerTransaction{
+		"v2":                    asV2(extendTTL(sacContractID(t, usdc))),
+		"fee bump, v2 inner":    wrapInFeeBump(asV2(extendTTL(sacContractID(t, usdc)))),
+		"v2 fee bump, v1 inner": wrapInFeeBumpV2(extendTTL(sacContractID(t, usdc))),
+		"v2 fee bump, v2 inner": wrapInFeeBumpV2(asV2(extendTTL(sacContractID(t, usdc)))),
+	} {
+		_, include, err = filter.FilterTransaction(context.Background(), tx)
+		tt.NoError(err, name)
+		tt.True(include, name)
+	}
 	_, include, err = filter.FilterTransaction(context.Background(), extendTTL(sacContractID(t, eurc)))
 	tt.NoError(err)
 	tt.False(include)

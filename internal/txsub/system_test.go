@@ -583,5 +583,5 @@ func TestReadEnvelopeRandomEnvelopes(t *testing.T) {
 		assert.Equal(t, envelope.MinSeqNum(), minSeqNum, "iteration %d", i)
 		types[envelope.Type]++
 	}
-	require.Len(t, types, 3)
+	require.Len(t, types, 5)
 }
