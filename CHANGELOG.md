@@ -7,6 +7,7 @@ file. This project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Added
 - Protocol 31 support (CAP-0091): ingestion and `/transactions` accept V2 and fee-bump V2 envelopes; keyed Ed25519 signatures appear in `signatures` as base64 signature bytes like legacy ones.
+- Protocol 31 (CAP-0092): `register_ml_dsa_key` operations (`key_id`, `signer_key`), ML-DSA-65 account signers (`R…` signer keys, type `ml_dsa_65`), and ML-DSA signatures in transaction `signatures` (base64 signature bytes). A migration widens `history_transactions` signature columns to `text[]`; it rewrites the table.
 
 ### Breaking Changes
 - Horizon no longer terminates TLS. The `TLS_CERT` and `TLS_KEY` environment variables and the `--tls-cert` and `--tls-key` flags have been removed, and Horizon exits at startup with an error if any of them is set. Run Horizon behind a reverse proxy or load balancer that terminates TLS and forwards plain HTTP to Horizon. Have it set the `X-Forwarded-Proto` header, so that links in Horizon's responses keep the `https` scheme.

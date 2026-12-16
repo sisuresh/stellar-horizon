@@ -236,6 +236,20 @@ func genConfigSetting(tt *test.T, gen randxdr.Generator) xdr.LedgerEntryChange {
 	return change
 }
 
+func genMlDsaKey(tt *test.T, gen randxdr.Generator) xdr.LedgerEntryChange {
+	change := xdr.LedgerEntryChange{}
+	shape := &gxdr.LedgerEntryChange{}
+	gen.Next(
+		shape,
+		[]randxdr.Preset{
+			{randxdr.FieldEquals("type"), randxdr.SetU32(gxdr.LEDGER_ENTRY_CREATED.GetU32())},
+			{randxdr.FieldEquals("created.data.type"), randxdr.SetU32(gxdr.ML_DSA_KEY.GetU32())},
+		},
+	)
+	tt.Assert.NoError(gxdr.Convert(shape, &change))
+	return change
+}
+
 func genAssetContractMetadata(tt *test.T, gen randxdr.Generator) []xdr.LedgerEntryChange {
 	assetPreset := randxdr.Preset{
 		randxdr.FieldEquals("created.data.trustLine.asset.type"),
@@ -708,6 +722,7 @@ func generateRandomLedgerEntries(tt *test.T) []xdr.LedgerEntryChange {
 			genContractCode(tt, gen),
 			genConfigSetting(tt, gen),
 			genTTL(tt, gen),
+			genMlDsaKey(tt, gen),
 		)
 		nextChanges = append(nextChanges, genAssetContractMetadata(tt, gen)...)
 		for _, change := range nextChanges {

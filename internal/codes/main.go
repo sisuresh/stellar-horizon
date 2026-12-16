@@ -544,6 +544,11 @@ func String(code interface{}) (string, error) {
 		case xdr.RestoreFootprintResultCodeRestoreFootprintInsufficientRefundableFee:
 			return "insufficient_refundable_fee", nil
 		}
+	case xdr.RegisterMlDsaKeyResultCode:
+		switch code {
+		case xdr.RegisterMlDsaKeyResultCodeRegisterMlDsaKeySuccess:
+			return OpSuccess, nil
+		}
 	}
 
 	return "", errors.New(ErrUnknownCode)
@@ -614,6 +619,8 @@ func ForOperationResult(opr xdr.OperationResult) (string, error) {
 		ic = ir.MustExtendFootprintTtlResult().Code
 	case xdr.OperationTypeRestoreFootprint:
 		ic = ir.MustRestoreFootprintResult().Code
+	case xdr.OperationTypeRegisterMlDsaKey:
+		ic = ir.MustRegisterMlDsaKeyResult().Code
 	}
 
 	return String(ic)

@@ -419,6 +419,15 @@ func submitAccountOps(itest *integration.Test, tt *assert.Assertions) (submitted
 	return allOps, txResp.Ledger
 }
 
+func submitMlDsaOps(itest *integration.Test, tt *assert.Assertions) (submittedOperations []txnbuild.Operation, lastLedger int32) {
+	keys, accounts := itest.CreateAccounts(1, "1000")
+	kp, err := txnbuild.NewMlDsa65KeyPair()
+	tt.NoError(err)
+	op := &txnbuild.RegisterMlDsaKey{PublicKey: kp.PublicKey()}
+	txResp := itest.MustSubmitOperations(accounts[0], keys[0], op)
+	return []txnbuild.Operation{op}, txResp.Ledger
+}
+
 func initializeDBIntegrationTest(t *testing.T) (*integration.Test, int32) {
 	itest := integration.NewTest(t, integration.Config{
 		HorizonIngestParameters: map[string]string{
@@ -450,6 +459,12 @@ func initializeDBIntegrationTest(t *testing.T) (*integration.Test, int32) {
 		delete(allOpTypes, xdr.OperationTypeInvokeHostFunction)
 		delete(allOpTypes, xdr.OperationTypeExtendFootprintTtl)
 		delete(allOpTypes, xdr.OperationTypeRestoreFootprint)
+	}
+
+	if integration.GetCoreMaxSupportedProtocol() >= 31 {
+		submitters = append(submitters, submitMlDsaOps)
+	} else {
+		delete(allOpTypes, xdr.OperationTypeRegisterMlDsaKey)
 	}
 
 	// Inflation is not supported

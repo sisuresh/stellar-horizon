@@ -415,3 +415,18 @@ func TestPopulateOperation_OperationTypeManageBuyOffer(t *testing.T) {
 	tt.NoError(err)
 	tt.Equal("1000", resp["offer_id"])
 }
+
+func TestPopulateOperation_RegisterMlDsaKey(t *testing.T) {
+	tt := assert.New(t)
+
+	details := `{
+		"key_id": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+		"signer_key": "RAAACAQDAQCQMBYIBEFAWDANBYHRAEISCMKBKFQXDAMRUGY4DUPB7GJ2"
+	}`
+
+	resp, err := getJSONResponse(xdr.OperationTypeRegisterMlDsaKey, details)
+	tt.NoError(err)
+	tt.Equal("register_ml_dsa_key", resp["type"])
+	tt.Equal("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", resp["key_id"])
+	tt.Equal("RAAACAQDAQCQMBYIBEFAWDANBYHRAEISCMKBKFQXDAMRUGY4DUPB7GJ2", resp["signer_key"])
+}

@@ -170,6 +170,8 @@ func (operation *transactionOperationWrapper) ingestEffects(accountLoader *histo
 	case xdr.OperationTypeExtendFootprintTtl, xdr.OperationTypeRestoreFootprint:
 		// do not produce effects for these operations as horizon only provides
 		// limited visibility into soroban operations
+	case xdr.OperationTypeRegisterMlDsaKey:
+		// changes no account, so there is no effect to report
 	default:
 		err = fmt.Errorf("Unknown operation type: %s", op.Body.Type)
 	}

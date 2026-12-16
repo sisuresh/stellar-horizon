@@ -14,6 +14,7 @@ import (
 
 	"github.com/stellar/go-stellar-sdk/ingest"
 	"github.com/stellar/go-stellar-sdk/xdr"
+	"github.com/stellar/stellar-horizon/internal/test"
 )
 
 func TestTransactionToMap_muxed(t *testing.T) {
@@ -286,13 +287,16 @@ func TestTransactionToRowV2Envelopes(t *testing.T) {
 	legacy := xdr.DecoratedSignature{Hint: xdr.SignatureHint{1, 2, 3, 4}, Signature: bytes.Repeat([]byte{0xaa}, 64)}
 	keyed := xdr.Ed25519KeyedSignature{Ed25519: xdr.Uint256{7}}
 	copy(keyed.Signature[:], bytes.Repeat([]byte{0xbb}, 64))
+	mlDsa := xdr.MlDsa65Signature{KeyId: xdr.Hash{9}, Scope: xdr.SignatureScope{1}}
+	copy(mlDsa.Signature[:], bytes.Repeat([]byte{0xcc}, 3309))
 	mixed := []xdr.TransactionSignature{
 		{Type: xdr.TransactionSignatureTypeTxSignatureLegacy, Legacy: &legacy},
 		{Type: xdr.TransactionSignatureTypeTxSignatureEd25519, Ed25519: &keyed},
+		{Type: xdr.TransactionSignatureTypeTxSignatureMlDsa65, MlDsa65: &mlDsa},
 	}
 	legacyOnly := []xdr.TransactionSignature{{Type: xdr.TransactionSignatureTypeTxSignatureLegacy, Legacy: &legacy}}
 	b64 := func(b byte) string { return base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{b}, 64)) }
-	wantMixed := pq.StringArray{b64(0xaa), b64(0xbb)}
+	wantMixed := pq.StringArray{b64(0xaa), b64(0xbb), base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0xcc}, 3309))}
 	wantLegacy := pq.StringArray{b64(0xaa)}
 
 	innerTx := xdr.Transaction{SourceAccount: source, Fee: 100, SeqNum: 1}
@@ -396,5 +400,69 @@ func TestTransactionToRowV2Envelopes(t *testing.T) {
 			assert.Equal(t, tc.outer, row.Signatures)
 			assert.Equal(t, tc.inner, row.InnerSignatures)
 		})
+	}
+}
+
+func TestInsertTransactionMlDsaSignatures(t *testing.T) {
+	tt := test.Start(t)
+	defer tt.Finish()
+	test.ResetHorizonDB(t, tt.HorizonDB)
+	q := &Q{tt.HorizonSession()}
+
+	mlDsa := xdr.MlDsa65Signature{KeyId: xdr.Hash{9}, Scope: xdr.SignatureScope{1}}
+	copy(mlDsa.Signature[:], bytes.Repeat([]byte{0xcc}, 3309))
+	hash := xdr.Hash{1, 2, 3}
+	tx := ingest.LedgerTransaction{
+		Index: 1,
+		Envelope: xdr.TransactionEnvelope{
+			Type: xdr.EnvelopeTypeEnvelopeTypeTxV2,
+			V2: &xdr.TransactionV2Envelope{
+				Tx: xdr.Transaction{
+					SourceAccount: xdr.MustMuxedAddress("GD6WNNTW664WH7FXC5RUMUTF7P5QSURC2IT36VOQEEGFZ4UWUEQGECAL"),
+					Fee:           100,
+					SeqNum:        1,
+				},
+				Signatures: []xdr.TransactionSignature{{Type: xdr.TransactionSignatureTypeTxSignatureMlDsa65, MlDsa65: &mlDsa}},
+			},
+		},
+		Result: xdr.TransactionResultPair{
+			TransactionHash: hash,
+			Result: xdr.TransactionResult{FeeCharged: 100, Result: xdr.TransactionResultResult{
+				Code:    xdr.TransactionResultCodeTxSuccess,
+				Results: &[]xdr.OperationResult{},
+			}},
+		},
+		UnsafeMeta: xdr.TransactionMeta{
+			V:          1,
+			Operations: &[]xdr.OperationMeta{},
+			V1:         &xdr.TransactionMetaV1{TxChanges: []xdr.LedgerEntryChange{}, Operations: []xdr.OperationMeta{}},
+		},
+	}
+	want := pq.StringArray{base64.StdEncoding.EncodeToString(mlDsa.Signature[:])}
+	// Rows longer than varchar(96) would block the next test's migrate-down.
+	defer func() {
+		for _, table := range []string{"history_transactions", "history_transactions_filtered_tmp"} {
+			_, err := q.ExecRaw(tt.Ctx, "DELETE FROM "+table+" WHERE transaction_hash = ?", hex.EncodeToString(hash[:]))
+			assert.NoError(t, err)
+		}
+	}()
+
+	for table, builder := range map[string]TransactionBatchInsertBuilder{
+		"history_transactions":              q.NewTransactionBatchInsertBuilder(),
+		"history_transactions_filtered_tmp": q.NewTransactionFilteredTmpBatchInsertBuilder(),
+	} {
+		assert.NoError(t, q.Begin(tt.Ctx))
+		assert.NoError(t, builder.Add(tx, 20))
+		assert.NoError(t, builder.Exec(tt.Ctx, q))
+		assert.NoError(t, q.Commit())
+
+		var rows []struct {
+			Signatures pq.StringArray `db:"signatures"`
+		}
+		assert.NoError(t, q.SelectRaw(tt.Ctx, &rows,
+			"SELECT signatures FROM "+table+" WHERE transaction_hash = ?", hex.EncodeToString(hash[:])))
+		if assert.Len(t, rows, 1, table) {
+			assert.Equal(t, want, rows[0].Signatures, table)
+		}
 	}
 }

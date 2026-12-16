@@ -159,6 +159,10 @@ func NewOperation(
 		e := operations.RestoreFootprint{Base: base}
 		err = operationRow.UnmarshalDetails(&e)
 		result = e
+	case xdr.OperationTypeRegisterMlDsaKey:
+		e := operations.RegisterMlDsaKey{Base: base}
+		err = operationRow.UnmarshalDetails(&e)
+		result = e
 	default:
 		result = base
 	}

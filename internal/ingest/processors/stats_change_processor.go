@@ -60,6 +60,10 @@ type StatsChangeProcessorResults struct {
 	TtlRemoved  int64
 	TtlRestored int64
 
+	MlDsaKeysCreated int64
+	MlDsaKeysUpdated int64
+	MlDsaKeysRemoved int64
+
 	LedgerEntriesEvicted int64
 }
 
@@ -191,6 +195,18 @@ func (p *StatsChangeProcessor) ProcessChange(ctx context.Context, change ingest.
 			return fmt.Errorf("unsupported ledger entry change type %s for %s",
 				change.ChangeType, change.Type.String())
 		}
+	case xdr.LedgerEntryTypeMlDsaKey:
+		switch change.ChangeType {
+		case xdr.LedgerEntryChangeTypeLedgerEntryCreated:
+			p.results.MlDsaKeysCreated++
+		case xdr.LedgerEntryChangeTypeLedgerEntryUpdated:
+			p.results.MlDsaKeysUpdated++
+		case xdr.LedgerEntryChangeTypeLedgerEntryRemoved:
+			p.results.MlDsaKeysRemoved++
+		default:
+			return fmt.Errorf("unsupported ledger entry change type %s for %s",
+				change.ChangeType, change.Type.String())
+		}
 	default:
 		return fmt.Errorf("unsupported ledger entry type: %s", change.Type.String())
 	}
@@ -250,6 +266,10 @@ func (stats *StatsChangeProcessorResults) Map() map[string]interface{} {
 		"stats_ttl_updated":  stats.TtlUpdated,
 		"stats_ttl_removed":  stats.TtlRemoved,
 		"stats_ttl_restored": stats.TtlRestored,
+
+		"stats_ml_dsa_keys_created": stats.MlDsaKeysCreated,
+		"stats_ml_dsa_keys_updated": stats.MlDsaKeysUpdated,
+		"stats_ml_dsa_keys_removed": stats.MlDsaKeysRemoved,
 
 		"stats_ledger_entries_evicted": stats.LedgerEntriesEvicted,
 	}

@@ -2,7 +2,9 @@ package processors
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -743,6 +745,12 @@ func (operation *transactionOperationWrapper) Details() (map[string]interface{},
 		op := operation.operation.Body.MustExtendFootprintTtlOp()
 		details["extend_to"] = op.ExtendTo
 	case xdr.OperationTypeRestoreFootprint:
+	case xdr.OperationTypeRegisterMlDsaKey:
+		op := operation.operation.Body.MustRegisterMlDsaKeyOp()
+		keyID := xdr.Hash(sha256.Sum256(op.PublicKey[:]))
+		signerKey := xdr.SignerKey{Type: xdr.SignerKeyTypeSignerKeyTypeMlDsa65, MlDsa65: &keyID}
+		details["key_id"] = hex.EncodeToString(keyID[:])
+		details["signer_key"] = signerKey.Address()
 	default:
 		return nil, fmt.Errorf("unknown operation type: %s", operation.OperationType())
 	}
@@ -1078,6 +1086,8 @@ func (operation *transactionOperationWrapper) Participants() ([]xdr.AccountId, e
 	case xdr.OperationTypeExtendFootprintTtl:
 		// the only direct participant is the source_account
 	case xdr.OperationTypeRestoreFootprint:
+		// the only direct participant is the source_account
+	case xdr.OperationTypeRegisterMlDsaKey:
 		// the only direct participant is the source_account
 	default:
 		return participants, fmt.Errorf("unknown operation type: %s", op.Body.Type)
