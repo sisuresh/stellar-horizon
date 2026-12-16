@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"io"
@@ -14,6 +15,8 @@ import (
 
 	"github.com/stellar/go-stellar-sdk/ingest"
 	"github.com/stellar/go-stellar-sdk/protocols/horizon/effects"
+	"github.com/stellar/go-stellar-sdk/protocols/horizon/operations"
+	"github.com/stellar/go-stellar-sdk/strkey"
 	"github.com/stellar/go-stellar-sdk/xdr"
 	"github.com/stellar/stellar-horizon/internal/db2"
 	"github.com/stellar/stellar-horizon/internal/db2/history"
@@ -224,9 +227,14 @@ func TestCoreLCMMuxedContractDestination(t *testing.T) {
 func expectedSignatures(sigs []xdr.TransactionSignature) []string {
 	out := make([]string, len(sigs))
 	for i, sig := range sigs {
-		if keyed, ok := sig.GetEd25519(); ok {
+		switch sig.Type {
+		case xdr.TransactionSignatureTypeTxSignatureEd25519:
+			keyed := sig.MustEd25519()
 			out[i] = base64.StdEncoding.EncodeToString(keyed.Signature[:])
-		} else {
+		case xdr.TransactionSignatureTypeTxSignatureMlDsa65:
+			mlDsa := sig.MustMlDsa65()
+			out[i] = base64.StdEncoding.EncodeToString(mlDsa.Signature[:])
+		default:
 			out[i] = base64.StdEncoding.EncodeToString(sig.MustLegacy().Signature)
 		}
 	}
@@ -328,4 +336,186 @@ func TestCoreLCMV2Envelopes(t *testing.T) {
 	require.NotZero(t, seen["v2"], "no V2 envelope in the captured meta")
 	require.NotZero(t, seen["fee bump v2"], "no fee-bump V2 envelope in the captured meta")
 	require.NotZero(t, seen["fee bump, v2 inner"], "no fee bump with a V2 inner in the captured meta")
+}
+
+func mlDsaSignatures(sigs []xdr.TransactionSignature) []string {
+	var out []string
+	for _, sig := range sigs {
+		if mlDsa, ok := sig.GetMlDsa65(); ok {
+			out = append(out, base64.StdEncoding.EncodeToString(mlDsa.Signature[:]))
+		}
+	}
+	return out
+}
+
+// TestCoreLCMMlDsa checks register_ml_dsa_key details, R… signers and stored
+// ML-DSA signatures for the CAP-0092 captures.
+func TestCoreLCMMlDsa(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join(coreTestLCMDir, "MlDsaTests", "*.xdr"))
+	require.NoError(t, err)
+	require.NotEmpty(t, files)
+
+	type registerOp struct {
+		ledger   int32
+		hash     string
+		appOrder int32
+		keyID    [32]byte
+	}
+	type signerAdd struct {
+		ledger  int32
+		address string
+	}
+	type signedTx struct {
+		hash         string
+		outer, inner []string
+	}
+
+	seen := map[string]int{}
+	for _, path := range files {
+		var registers []registerOp
+		var adds []signerAdd
+		var signed []signedTx
+		final := map[string]map[string]int32{}
+		for _, lcm := range readLedgerCloseMetasFromFile(t, path) {
+			reader, err := ingest.NewLedgerTransactionReaderFromLedgerCloseMeta(coreTestNetworkPassphrase, lcm)
+			require.NoError(t, err)
+			ledger := int32(lcm.LedgerSequence())
+			for {
+				tx, err := reader.Read()
+				if err == io.EOF {
+					break
+				}
+				require.NoError(t, err)
+				if !tx.Result.Successful() {
+					continue
+				}
+				env := tx.Envelope
+				hash := hex.EncodeToString(tx.Result.TransactionHash[:])
+				for i, op := range env.Operations() {
+					switch op.Body.Type {
+					case xdr.OperationTypeRegisterMlDsaKey:
+						registers = append(registers, registerOp{ledger, hash, int32(i + 1),
+							sha256.Sum256(op.Body.RegisterMlDsaKeyOp.PublicKey[:])})
+					case xdr.OperationTypeSetOptions:
+						signer := op.Body.SetOptionsOp.Signer
+						if signer == nil || signer.Key.Type != xdr.SignerKeyTypeSignerKeyTypeMlDsa65 {
+							continue
+						}
+						source := env.SourceAccount()
+						if op.SourceAccount != nil {
+							source = *op.SourceAccount
+						}
+						account := source.ToAccountId().Address()
+						if final[account] == nil {
+							final[account] = map[string]int32{}
+						}
+						final[account][signer.Key.Address()] = int32(signer.Weight)
+						if signer.Weight > 0 {
+							adds = append(adds, signerAdd{ledger, signer.Key.Address()})
+						}
+					}
+				}
+
+				st := signedTx{hash: hash}
+				switch env.Type {
+				case xdr.EnvelopeTypeEnvelopeTypeTxV2:
+					st.outer = mlDsaSignatures(env.V2.Signatures)
+					seen["v2"] += len(st.outer)
+				case xdr.EnvelopeTypeEnvelopeTypeTxFeeBumpV2:
+					st.outer = mlDsaSignatures(env.FeeBumpV2.Signatures)
+					seen["fee bump outer"] += len(st.outer)
+				}
+				if env.IsFeeBump() {
+					if inner := env.FeeBumpInnerEnvelope(); inner.Type == xdr.EnvelopeTypeEnvelopeTypeTxV2 {
+						st.inner = mlDsaSignatures(inner.V2.Signatures)
+						seen["fee bump inner"] += len(st.inner)
+					}
+				}
+				if len(st.outer)+len(st.inner) > 0 {
+					signed = append(signed, st)
+				}
+			}
+		}
+		if len(registers) == 0 && len(adds) == 0 && len(signed) == 0 {
+			continue
+		}
+
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			historyQ := ingestCoreLCMFile(t, path)
+			ctx := context.Background()
+
+			for _, r := range registers {
+				ops, _, err := historyQ.Operations().ForLedger(ctx, r.ledger).Fetch(ctx)
+				require.NoError(t, err)
+				var found bool
+				for _, op := range ops {
+					if op.Type != xdr.OperationTypeRegisterMlDsaKey || op.TransactionHash != r.hash || op.ApplicationOrder != r.appOrder {
+						continue
+					}
+					var details operations.RegisterMlDsaKey
+					require.NoError(t, op.UnmarshalDetails(&details))
+					require.Equal(t, hex.EncodeToString(r.keyID[:]), details.KeyID)
+					require.Equal(t, strkey.MustEncode(strkey.VersionByteMlDsa65, r.keyID[:]), details.SignerKey)
+					found = true
+				}
+				require.True(t, found, "register_ml_dsa_key op %d of %s not ingested", r.appOrder, r.hash)
+				seen["register"]++
+			}
+
+			for _, a := range adds {
+				ledgerEffects, err := historyQ.EffectsForLedger(ctx, a.ledger,
+					db2.PageQuery{Order: db2.OrderAscending, Limit: 200})
+				require.NoError(t, err)
+				var found bool
+				for _, effect := range ledgerEffects {
+					if effect.Type != history.EffectSignerCreated && effect.Type != history.EffectSignerUpdated {
+						continue
+					}
+					var details struct {
+						PublicKey string `json:"public_key"`
+					}
+					require.NoError(t, effect.UnmarshalDetails(&details))
+					found = found || details.PublicKey == a.address
+				}
+				require.True(t, found, "no signer effect for %s in ledger %d", a.address, a.ledger)
+				seen["signer effect"]++
+			}
+
+			for _, st := range signed {
+				var row history.Transaction
+				require.NoError(t, historyQ.TransactionByHash(ctx, &row, st.hash))
+				for _, sig := range st.outer {
+					require.Contains(t, []string(row.Signatures), sig)
+				}
+				for _, sig := range st.inner {
+					require.Contains(t, []string(row.InnerSignatures), sig)
+				}
+			}
+
+			for account, signers := range final {
+				rows, err := historyQ.GetAccountSignersByAccountID(ctx, account)
+				require.NoError(t, err)
+				for address, weight := range signers {
+					if weight == 0 {
+						continue
+					}
+					require.Len(t, address, 56)
+					require.Equal(t, byte('R'), address[0])
+					var found bool
+					for _, row := range rows {
+						if row.Signer == address {
+							require.Equal(t, weight, row.Weight)
+							found = true
+						}
+					}
+					require.True(t, found, "signer %s missing on %s", address, account)
+					seen["account signer"]++
+				}
+			}
+		})
+	}
+	t.Logf("checked: %v", seen)
+	for _, k := range []string{"register", "signer effect", "v2", "fee bump inner", "fee bump outer", "account signer"} {
+		require.NotZero(t, seen[k], "no %s in the captured meta", k)
+	}
 }
