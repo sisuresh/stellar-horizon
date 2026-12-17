@@ -2,7 +2,6 @@ package ingest
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"io"
@@ -16,7 +15,6 @@ import (
 	"github.com/stellar/go-stellar-sdk/ingest"
 	"github.com/stellar/go-stellar-sdk/protocols/horizon/effects"
 	"github.com/stellar/go-stellar-sdk/protocols/horizon/operations"
-	"github.com/stellar/go-stellar-sdk/strkey"
 	"github.com/stellar/go-stellar-sdk/xdr"
 	"github.com/stellar/stellar-horizon/internal/db2"
 	"github.com/stellar/stellar-horizon/internal/db2/history"
@@ -348,22 +346,29 @@ func mlDsaSignatures(sigs []xdr.TransactionSignature) []string {
 	return out
 }
 
-// TestCoreLCMMlDsa checks register_ml_dsa_key details, R… signers and stored
-// ML-DSA signatures for the CAP-0092 captures.
+func mlDsaSignerAddress(t *testing.T, key xdr.SignerKey) (string, bool) {
+	if key.Type != xdr.SignerKeyTypeSignerKeyTypePublicKey && key.Type != xdr.SignerKeyTypeSignerKeyTypePublicKeyHash {
+		return "", false
+	}
+	stored, err := key.StoredForm()
+	require.NoError(t, err)
+	return stored.Address(), true
+}
+
+// TestCoreLCMMlDsa checks set_options signer details, signer effects, R… account
+// signers and stored ML-DSA signatures for the CAP-0092 captures.
 func TestCoreLCMMlDsa(t *testing.T) {
 	files, err := filepath.Glob(filepath.Join(coreTestLCMDir, "MlDsaTests", "*.xdr"))
 	require.NoError(t, err)
 	require.NotEmpty(t, files)
 
-	type registerOp struct {
-		ledger   int32
-		hash     string
-		appOrder int32
-		keyID    [32]byte
-	}
-	type signerAdd struct {
-		ledger  int32
-		address string
+	type setOptionsOp struct {
+		ledger    int32
+		hash      string
+		appOrder  int32
+		address   string
+		weight    int
+		sponsored bool
 	}
 	type signedTx struct {
 		hash         string
@@ -372,8 +377,7 @@ func TestCoreLCMMlDsa(t *testing.T) {
 
 	seen := map[string]int{}
 	for _, path := range files {
-		var registers []registerOp
-		var adds []signerAdd
+		var setOps []setOptionsOp
 		var signed []signedTx
 		final := map[string]map[string]int32{}
 		for _, lcm := range readLedgerCloseMetasFromFile(t, path) {
@@ -391,28 +395,36 @@ func TestCoreLCMMlDsa(t *testing.T) {
 				}
 				env := tx.Envelope
 				hash := hex.EncodeToString(tx.Result.TransactionHash[:])
+				sponsoring := map[string]bool{}
 				for i, op := range env.Operations() {
+					source := env.SourceAccount()
+					if op.SourceAccount != nil {
+						source = *op.SourceAccount
+					}
+					account := source.ToAccountId().Address()
 					switch op.Body.Type {
-					case xdr.OperationTypeRegisterMlDsaKey:
-						registers = append(registers, registerOp{ledger, hash, int32(i + 1),
-							sha256.Sum256(op.Body.RegisterMlDsaKeyOp.PublicKey[:])})
+					case xdr.OperationTypeBeginSponsoringFutureReserves:
+						sponsoring[op.Body.BeginSponsoringFutureReservesOp.SponsoredId.Address()] = true
+					case xdr.OperationTypeEndSponsoringFutureReserves:
+						delete(sponsoring, account)
+					case xdr.OperationTypeAccountMerge:
+						delete(final, account)
 					case xdr.OperationTypeSetOptions:
 						signer := op.Body.SetOptionsOp.Signer
-						if signer == nil || signer.Key.Type != xdr.SignerKeyTypeSignerKeyTypeMlDsa65 {
+						if signer == nil {
 							continue
 						}
-						source := env.SourceAccount()
-						if op.SourceAccount != nil {
-							source = *op.SourceAccount
+						address, ok := mlDsaSignerAddress(t, signer.Key)
+						if !ok {
+							continue
 						}
-						account := source.ToAccountId().Address()
 						if final[account] == nil {
 							final[account] = map[string]int32{}
 						}
-						final[account][signer.Key.Address()] = int32(signer.Weight)
-						if signer.Weight > 0 {
-							adds = append(adds, signerAdd{ledger, signer.Key.Address()})
-						}
+						prev := final[account][address]
+						final[account][address] = int32(signer.Weight)
+						setOps = append(setOps, setOptionsOp{ledger, hash, int32(i + 1), address, int(signer.Weight),
+							sponsoring[account] && signer.Weight > 0 && prev == 0})
 					}
 				}
 
@@ -436,7 +448,7 @@ func TestCoreLCMMlDsa(t *testing.T) {
 				}
 			}
 		}
-		if len(registers) == 0 && len(adds) == 0 && len(signed) == 0 {
+		if len(setOps) == 0 && len(signed) == 0 {
 			continue
 		}
 
@@ -444,40 +456,45 @@ func TestCoreLCMMlDsa(t *testing.T) {
 			historyQ := ingestCoreLCMFile(t, path)
 			ctx := context.Background()
 
-			for _, r := range registers {
-				ops, _, err := historyQ.Operations().ForLedger(ctx, r.ledger).Fetch(ctx)
+			for _, s := range setOps {
+				ops, _, err := historyQ.Operations().ForLedger(ctx, s.ledger).Fetch(ctx)
 				require.NoError(t, err)
 				var found bool
 				for _, op := range ops {
-					if op.Type != xdr.OperationTypeRegisterMlDsaKey || op.TransactionHash != r.hash || op.ApplicationOrder != r.appOrder {
+					if op.Type != xdr.OperationTypeSetOptions || op.TransactionHash != s.hash || op.ApplicationOrder != s.appOrder {
 						continue
 					}
-					var details operations.RegisterMlDsaKey
+					var details operations.SetOptions
 					require.NoError(t, op.UnmarshalDetails(&details))
-					require.Equal(t, hex.EncodeToString(r.keyID[:]), details.KeyID)
-					require.Equal(t, strkey.MustEncode(strkey.VersionByteMlDsa65, r.keyID[:]), details.SignerKey)
+					require.Equal(t, s.address, details.SignerKey)
+					require.NotNil(t, details.SignerWeight)
+					require.Equal(t, s.weight, *details.SignerWeight)
+					if s.sponsored {
+						require.NotEmpty(t, details.Sponsor, "no sponsor on sponsored signer add %s", s.address)
+						seen["sponsored add"]++
+					}
 					found = true
 				}
-				require.True(t, found, "register_ml_dsa_key op %d of %s not ingested", r.appOrder, r.hash)
-				seen["register"]++
-			}
-
-			for _, a := range adds {
-				ledgerEffects, err := historyQ.EffectsForLedger(ctx, a.ledger,
+				require.True(t, found, "set_options op %d of %s not ingested", s.appOrder, s.hash)
+				seen["set_options"]++
+				if s.weight == 0 {
+					continue
+				}
+				ledgerEffects, err := historyQ.EffectsForLedger(ctx, s.ledger,
 					db2.PageQuery{Order: db2.OrderAscending, Limit: 200})
 				require.NoError(t, err)
-				var found bool
-				for _, effect := range ledgerEffects {
-					if effect.Type != history.EffectSignerCreated && effect.Type != history.EffectSignerUpdated {
+				var effect bool
+				for _, e := range ledgerEffects {
+					if e.Type != history.EffectSignerCreated && e.Type != history.EffectSignerUpdated {
 						continue
 					}
-					var details struct {
+					var d struct {
 						PublicKey string `json:"public_key"`
 					}
-					require.NoError(t, effect.UnmarshalDetails(&details))
-					found = found || details.PublicKey == a.address
+					require.NoError(t, e.UnmarshalDetails(&d))
+					effect = effect || d.PublicKey == s.address
 				}
-				require.True(t, found, "no signer effect for %s in ledger %d", a.address, a.ledger)
+				require.True(t, effect, "no signer effect for %s in ledger %d", s.address, s.ledger)
 				seen["signer effect"]++
 			}
 
@@ -496,18 +513,19 @@ func TestCoreLCMMlDsa(t *testing.T) {
 				rows, err := historyQ.GetAccountSignersByAccountID(ctx, account)
 				require.NoError(t, err)
 				for address, weight := range signers {
-					if weight == 0 {
-						continue
-					}
-					require.Len(t, address, 56)
-					require.Equal(t, byte('R'), address[0])
 					var found bool
 					for _, row := range rows {
 						if row.Signer == address {
+							require.NotZero(t, weight, "removed signer %s still on %s", address, account)
 							require.Equal(t, weight, row.Weight)
 							found = true
 						}
 					}
+					if weight == 0 {
+						continue
+					}
+					require.Len(t, address, 63)
+					require.Equal(t, byte('R'), address[0])
 					require.True(t, found, "signer %s missing on %s", address, account)
 					seen["account signer"]++
 				}
@@ -515,7 +533,7 @@ func TestCoreLCMMlDsa(t *testing.T) {
 		})
 	}
 	t.Logf("checked: %v", seen)
-	for _, k := range []string{"register", "signer effect", "v2", "fee bump inner", "fee bump outer", "account signer"} {
+	for _, k := range []string{"set_options", "signer effect", "sponsored add", "v2", "fee bump inner", "fee bump outer", "account signer"} {
 		require.NotZero(t, seen[k], "no %s in the captured meta", k)
 	}
 }
