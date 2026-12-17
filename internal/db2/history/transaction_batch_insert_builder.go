@@ -173,6 +173,11 @@ func transactionToRow(transaction ingest.LedgerTransaction, sequence uint32, enc
 		return TransactionWithoutLedger{}, err
 	}
 
+	extraSigners, err := formatSigners(transaction.Envelope.ExtraSigners())
+	if err != nil {
+		return TransactionWithoutLedger{}, err
+	}
+
 	source := transaction.Envelope.SourceAccount()
 	account := source.ToAccountId()
 	var accountMuxed null.String
@@ -199,7 +204,7 @@ func transactionToRow(transaction ingest.LedgerTransaction, sequence uint32, enc
 		MinAccountSequence:          formatMinSequenceNumber(transaction.Envelope.MinSeqNum()),
 		MinAccountSequenceAge:       formatDuration(transaction.Envelope.MinSeqAge()),
 		MinAccountSequenceLedgerGap: formatUint32(transaction.Envelope.MinSeqLedgerGap()),
-		ExtraSigners:                formatSigners(transaction.Envelope.ExtraSigners()),
+		ExtraSigners:                extraSigners,
 		MemoType:                    memoType(transaction),
 		Memo:                        memo(transaction),
 		CreatedAt:                   time.Now().UTC(),
@@ -255,14 +260,28 @@ func formatUint32(u *xdr.Uint32) null.Int {
 	return null.IntFrom(int64(*u))
 }
 
-func formatSigners(s []xdr.SignerKey) pq.StringArray {
+// SignerKeyAddress returns the strkey of the signer an account stores for key,
+// so a SIGNER_KEY_TYPE_PUBLIC_KEY renders as the R… address of its hash.
+func SignerKeyAddress(key xdr.SignerKey) (string, error) {
+	stored, err := key.StoredForm()
+	if err != nil {
+		return "", err
+	}
+	return stored.GetAddress()
+}
+
+func formatSigners(s []xdr.SignerKey) (pq.StringArray, error) {
 	if s == nil {
-		return nil
+		return nil, nil
 	}
 
 	signers := make([]string, len(s))
 	for i, key := range s {
-		signers[i] = key.Address()
+		address, err := SignerKeyAddress(key)
+		if err != nil {
+			return nil, err
+		}
+		signers[i] = address
 	}
-	return signers
+	return signers, nil
 }

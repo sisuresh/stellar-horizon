@@ -56,7 +56,18 @@ func genAccount(tt *test.T, gen randxdr.Generator) xdr.LedgerEntryChange {
 
 	tt.Assert.NoError(gxdr.Convert(shape, &change))
 	fillEmptySignedPayloads(change.Created.Data.Account.Signers)
+	storeSignerPublicKeyHashes(tt, change.Created.Data.Account.Signers)
 	return change
+}
+
+// storeSignerPublicKeyHashes replaces each SIGNER_KEY_TYPE_PUBLIC_KEY signer
+// with its hash form, because accounts never store the full key.
+func storeSignerPublicKeyHashes(tt *test.T, signers []xdr.Signer) {
+	for i := range signers {
+		stored, err := signers[i].Key.StoredForm()
+		tt.Assert.NoError(err)
+		signers[i].Key = stored
+	}
 }
 
 // maxSignedPayloadLen is the SIGNER_KEY_ED25519_SIGNED_PAYLOAD payload bound,
@@ -236,14 +247,14 @@ func genConfigSetting(tt *test.T, gen randxdr.Generator) xdr.LedgerEntryChange {
 	return change
 }
 
-func genMlDsaKey(tt *test.T, gen randxdr.Generator) xdr.LedgerEntryChange {
+func genSignerPublicKey(tt *test.T, gen randxdr.Generator) xdr.LedgerEntryChange {
 	change := xdr.LedgerEntryChange{}
 	shape := &gxdr.LedgerEntryChange{}
 	gen.Next(
 		shape,
 		[]randxdr.Preset{
 			{randxdr.FieldEquals("type"), randxdr.SetU32(gxdr.LEDGER_ENTRY_CREATED.GetU32())},
-			{randxdr.FieldEquals("created.data.type"), randxdr.SetU32(gxdr.ML_DSA_KEY.GetU32())},
+			{randxdr.FieldEquals("created.data.type"), randxdr.SetU32(gxdr.SIGNER_PUBLIC_KEY.GetU32())},
 		},
 	)
 	tt.Assert.NoError(gxdr.Convert(shape, &change))
@@ -722,7 +733,7 @@ func generateRandomLedgerEntries(tt *test.T) []xdr.LedgerEntryChange {
 			genContractCode(tt, gen),
 			genConfigSetting(tt, gen),
 			genTTL(tt, gen),
-			genMlDsaKey(tt, gen),
+			genSignerPublicKey(tt, gen),
 		)
 		nextChanges = append(nextChanges, genAssetContractMetadata(tt, gen)...)
 		for _, change := range nextChanges {

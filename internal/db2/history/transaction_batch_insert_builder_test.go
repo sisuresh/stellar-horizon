@@ -466,3 +466,14 @@ func TestInsertTransactionMlDsaSignatures(t *testing.T) {
 		}
 	}
 }
+
+func TestFormatSignersPublicKey(t *testing.T) {
+	raw := bytes.Repeat([]byte{1}, 1952)
+	pk := xdr.SignerPublicKey{Type: xdr.SignerPublicKeyTypeSignerPublicKeyMlDsa65, MlDsa65: &raw}
+	hash, err := pk.PublicKeyHash()
+	assert.NoError(t, err)
+	hashKey := xdr.SignerKey{Type: xdr.SignerKeyTypeSignerKeyTypePublicKeyHash, PublicKeyHash: &hash}
+	got, err := formatSigners([]xdr.SignerKey{{Type: xdr.SignerKeyTypeSignerKeyTypePublicKey, PublicKey: &pk}, hashKey})
+	assert.NoError(t, err)
+	assert.Equal(t, pq.StringArray{hashKey.Address(), hashKey.Address()}, got)
+}

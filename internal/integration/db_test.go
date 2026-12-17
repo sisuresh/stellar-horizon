@@ -423,7 +423,8 @@ func submitMlDsaOps(itest *integration.Test, tt *assert.Assertions) (submittedOp
 	keys, accounts := itest.CreateAccounts(1, "1000")
 	kp, err := txnbuild.NewMlDsa65KeyPair()
 	tt.NoError(err)
-	op := &txnbuild.RegisterMlDsaKey{PublicKey: kp.PublicKey()}
+	pk := kp.SignerPublicKey()
+	op := &txnbuild.SetOptions{Signer: &txnbuild.Signer{PublicKey: &pk, Weight: 1}}
 	txResp := itest.MustSubmitOperations(accounts[0], keys[0], op)
 	return []txnbuild.Operation{op}, txResp.Ledger
 }
@@ -463,8 +464,6 @@ func initializeDBIntegrationTest(t *testing.T) (*integration.Test, int32) {
 
 	if integration.GetCoreMaxSupportedProtocol() >= 31 {
 		submitters = append(submitters, submitMlDsaOps)
-	} else {
-		delete(allOpTypes, xdr.OperationTypeRegisterMlDsaKey)
 	}
 
 	// Inflation is not supported

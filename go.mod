@@ -185,4 +185,4 @@ require (
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
 
-replace github.com/stellar/go-stellar-sdk => github.com/sisuresh/go v0.0.0-20261216090620-d82205f08679
+replace github.com/stellar/go-stellar-sdk => github.com/sisuresh/go v0.0.0-20261217030553-0187e24b480f

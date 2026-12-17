@@ -45,7 +45,7 @@ func (haa *historyArchiveAdapter) GetLatestLedgerSequence() (uint32, error) {
 func ledgerEntryFilter(networkPassphrase string, ledgerEntry xdr.LedgerEntry) bool {
 	if ledgerEntry.Data.Type == xdr.LedgerEntryTypeConfigSetting ||
 		ledgerEntry.Data.Type == xdr.LedgerEntryTypeContractCode ||
-		ledgerEntry.Data.Type == xdr.LedgerEntryTypeMlDsaKey {
+		ledgerEntry.Data.Type == xdr.LedgerEntryTypeSignerPublicKey {
 		return false
 	}
 	if ledgerEntry.Data.Type == xdr.LedgerEntryTypeContractData {
@@ -59,7 +59,7 @@ func ledgerEntryFilter(networkPassphrase string, ledgerEntry xdr.LedgerEntry) bo
 func ledgerKeyFilter(ledgerKey xdr.LedgerKey) bool {
 	if ledgerKey.Type == xdr.LedgerEntryTypeConfigSetting ||
 		ledgerKey.Type == xdr.LedgerEntryTypeContractCode ||
-		ledgerKey.Type == xdr.LedgerEntryTypeMlDsaKey {
+		ledgerKey.Type == xdr.LedgerEntryTypeSignerPublicKey {
 		return false
 	}
 	if ledgerKey.Type == xdr.LedgerEntryTypeContractData {

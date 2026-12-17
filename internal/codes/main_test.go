@@ -56,7 +56,6 @@ func TestForOperationResultCoversForAllOpTypes(t *testing.T) {
 		xdr.OperationTypeInvokeHostFunction:            reflect.TypeOf(xdr.InvokeHostFunctionResultCode(0)),
 		xdr.OperationTypeExtendFootprintTtl:            reflect.TypeOf(xdr.ExtendFootprintTtlResultCode(0)),
 		xdr.OperationTypeRestoreFootprint:              reflect.TypeOf(xdr.RestoreFootprintResultCode(0)),
-		xdr.OperationTypeRegisterMlDsaKey:              reflect.TypeOf(xdr.RegisterMlDsaKeyResultCode(0)),
 	}
 	// If this is not equal it means one or more result struct is missing in resultTypes map.
 	assert.Equal(t, len(xdr.OperationTypeToStringMap), len(resultTypes))

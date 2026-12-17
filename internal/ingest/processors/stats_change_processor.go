@@ -60,9 +60,9 @@ type StatsChangeProcessorResults struct {
 	TtlRemoved  int64
 	TtlRestored int64
 
-	MlDsaKeysCreated int64
-	MlDsaKeysUpdated int64
-	MlDsaKeysRemoved int64
+	SignerPublicKeysCreated int64
+	SignerPublicKeysUpdated int64
+	SignerPublicKeysRemoved int64
 
 	LedgerEntriesEvicted int64
 }
@@ -195,14 +195,14 @@ func (p *StatsChangeProcessor) ProcessChange(ctx context.Context, change ingest.
 			return fmt.Errorf("unsupported ledger entry change type %s for %s",
 				change.ChangeType, change.Type.String())
 		}
-	case xdr.LedgerEntryTypeMlDsaKey:
+	case xdr.LedgerEntryTypeSignerPublicKey:
 		switch change.ChangeType {
 		case xdr.LedgerEntryChangeTypeLedgerEntryCreated:
-			p.results.MlDsaKeysCreated++
+			p.results.SignerPublicKeysCreated++
 		case xdr.LedgerEntryChangeTypeLedgerEntryUpdated:
-			p.results.MlDsaKeysUpdated++
+			p.results.SignerPublicKeysUpdated++
 		case xdr.LedgerEntryChangeTypeLedgerEntryRemoved:
-			p.results.MlDsaKeysRemoved++
+			p.results.SignerPublicKeysRemoved++
 		default:
 			return fmt.Errorf("unsupported ledger entry change type %s for %s",
 				change.ChangeType, change.Type.String())
@@ -267,9 +267,9 @@ func (stats *StatsChangeProcessorResults) Map() map[string]interface{} {
 		"stats_ttl_removed":  stats.TtlRemoved,
 		"stats_ttl_restored": stats.TtlRestored,
 
-		"stats_ml_dsa_keys_created": stats.MlDsaKeysCreated,
-		"stats_ml_dsa_keys_updated": stats.MlDsaKeysUpdated,
-		"stats_ml_dsa_keys_removed": stats.MlDsaKeysRemoved,
+		"stats_signer_public_keys_created": stats.SignerPublicKeysCreated,
+		"stats_signer_public_keys_updated": stats.SignerPublicKeysUpdated,
+		"stats_signer_public_keys_removed": stats.SignerPublicKeysRemoved,
 
 		"stats_ledger_entries_evicted": stats.LedgerEntriesEvicted,
 	}

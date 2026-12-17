@@ -2,9 +2,7 @@ package processors
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -170,7 +168,9 @@ func (operation *transactionOperationWrapper) getSponsor() (*xdr.AccountId, erro
 	}
 	var signerKey string
 	if setOps, ok := operation.operation.Body.GetSetOptionsOp(); ok && setOps.Signer != nil {
-		signerKey = setOps.Signer.Key.Address()
+		if signerKey, err = history.SignerKeyAddress(setOps.Signer.Key); err != nil {
+			return nil, err
+		}
 	}
 
 	for _, c := range changes {
@@ -493,7 +493,11 @@ func (operation *transactionOperationWrapper) Details() (map[string]interface{},
 		}
 
 		if op.Signer != nil {
-			details["signer_key"] = op.Signer.Key.Address()
+			signerKey, err := history.SignerKeyAddress(op.Signer.Key)
+			if err != nil {
+				return nil, err
+			}
+			details["signer_key"] = signerKey
 			details["signer_weight"] = op.Signer.Weight
 		}
 	case xdr.OperationTypeChangeTrust:
@@ -581,7 +585,11 @@ func (operation *transactionOperationWrapper) Details() (map[string]interface{},
 			}
 		case xdr.RevokeSponsorshipTypeRevokeSponsorshipSigner:
 			details["signer_account_id"] = op.Signer.AccountId.Address()
-			details["signer_key"] = op.Signer.SignerKey.Address()
+			signerKey, err := history.SignerKeyAddress(op.Signer.SignerKey)
+			if err != nil {
+				return nil, err
+			}
+			details["signer_key"] = signerKey
 		}
 	case xdr.OperationTypeClawback:
 		op := operation.operation.Body.MustClawbackOp()
@@ -745,12 +753,6 @@ func (operation *transactionOperationWrapper) Details() (map[string]interface{},
 		op := operation.operation.Body.MustExtendFootprintTtlOp()
 		details["extend_to"] = op.ExtendTo
 	case xdr.OperationTypeRestoreFootprint:
-	case xdr.OperationTypeRegisterMlDsaKey:
-		op := operation.operation.Body.MustRegisterMlDsaKeyOp()
-		keyID := xdr.Hash(sha256.Sum256(op.PublicKey[:]))
-		signerKey := xdr.SignerKey{Type: xdr.SignerKeyTypeSignerKeyTypeMlDsa65, MlDsa65: &keyID}
-		details["key_id"] = hex.EncodeToString(keyID[:])
-		details["signer_key"] = signerKey.Address()
 	default:
 		return nil, fmt.Errorf("unknown operation type: %s", operation.OperationType())
 	}
@@ -1086,8 +1088,6 @@ func (operation *transactionOperationWrapper) Participants() ([]xdr.AccountId, e
 	case xdr.OperationTypeExtendFootprintTtl:
 		// the only direct participant is the source_account
 	case xdr.OperationTypeRestoreFootprint:
-		// the only direct participant is the source_account
-	case xdr.OperationTypeRegisterMlDsaKey:
 		// the only direct participant is the source_account
 	default:
 		return participants, fmt.Errorf("unknown operation type: %s", op.Body.Type)

@@ -57,7 +57,6 @@ type StatsLedgerTransactionProcessorResults struct {
 	OperationsInvokeHostFunction            int64
 	OperationsExtendFootprintTtl            int64
 	OperationsRestoreFootprint              int64
-	OperationsRegisterMlDsaKey              int64
 }
 
 func (p *StatsLedgerTransactionProcessor) Flush(ctx context.Context, session db.SessionInterface) error {
@@ -134,8 +133,6 @@ func (p *StatsLedgerTransactionProcessor) ProcessTransaction(lcm xdr.LedgerClose
 			p.results.OperationsExtendFootprintTtl++
 		case xdr.OperationTypeRestoreFootprint:
 			p.results.OperationsRestoreFootprint++
-		case xdr.OperationTypeRegisterMlDsaKey:
-			p.results.OperationsRegisterMlDsaKey++
 		default:
 			panic(fmt.Sprintf("Unknown operation type: %d", op.Body.Type))
 		}
@@ -187,7 +184,6 @@ func (stats *StatsLedgerTransactionProcessorResults) Map() map[string]interface{
 		"stats_operations_liquidity_pool_deposit":           stats.OperationsLiquidityPoolDeposit,
 		"stats_operations_liquidity_pool_withdraw":          stats.OperationsLiquidityPoolWithdraw,
 		"stats_operations_invoke_host_function":             stats.OperationsInvokeHostFunction,
-		"stats_operations_register_ml_dsa_key":              stats.OperationsRegisterMlDsaKey,
 	}
 }
 

@@ -70,7 +70,7 @@ func TestStatsChangeProcessor(t *testing.T) {
 	assert.Equal(t, int64(1), results.ContractCodeCreated)
 	assert.Equal(t, int64(1), results.ConfigSettingsCreated)
 	assert.Equal(t, int64(1), results.TtlCreated)
-	assert.Equal(t, int64(1), results.MlDsaKeysCreated)
+	assert.Equal(t, int64(1), results.SignerPublicKeysCreated)
 
 	assert.Equal(t, int64(1), results.AccountsUpdated)
 	assert.Equal(t, int64(1), results.ClaimableBalancesUpdated)
@@ -82,7 +82,7 @@ func TestStatsChangeProcessor(t *testing.T) {
 	assert.Equal(t, int64(1), results.ContractCodeUpdated)
 	assert.Equal(t, int64(1), results.ConfigSettingsUpdated)
 	assert.Equal(t, int64(1), results.TtlUpdated)
-	assert.Equal(t, int64(1), results.MlDsaKeysUpdated)
+	assert.Equal(t, int64(1), results.SignerPublicKeysUpdated)
 
 	assert.Equal(t, int64(1), results.AccountsRemoved)
 	assert.Equal(t, int64(1), results.ClaimableBalancesRemoved)
@@ -94,7 +94,7 @@ func TestStatsChangeProcessor(t *testing.T) {
 	assert.Equal(t, int64(1), results.ContractDataRemoved)
 	assert.Equal(t, int64(1), results.ConfigSettingsRemoved)
 	assert.Equal(t, int64(1), results.TtlRemoved)
-	assert.Equal(t, int64(1), results.MlDsaKeysRemoved)
+	assert.Equal(t, int64(1), results.SignerPublicKeysRemoved)
 
 	assert.Equal(t, int64(1), results.ContractCodeRestored)
 	assert.Equal(t, int64(1), results.ContractDataRestored)

@@ -3,8 +3,6 @@
 package processors
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"math/big"
 	"testing"
 
@@ -2508,51 +2506,53 @@ func TestCAP0073InvokeHostFnParticipants(t *testing.T) {
 	)
 }
 
-func TestRegisterMlDsaKeyDetails(t *testing.T) {
-	var pk [1952]byte
-	for i := range pk {
-		pk[i] = byte(i)
+func TestSignerPublicKeyDetails(t *testing.T) {
+	raw := make([]byte, 1952)
+	for i := range raw {
+		raw[i] = byte(i)
 	}
-	keyID := sha256.Sum256(pk[:])
+	pk := xdr.SignerPublicKey{Type: xdr.SignerPublicKeyTypeSignerPublicKeyMlDsa65, MlDsa65: &raw}
+	hash, err := pk.PublicKeyHash()
+	require.NoError(t, err)
+	hashKey := xdr.SignerKey{Type: xdr.SignerKeyTypeSignerKeyTypePublicKeyHash, PublicKeyHash: &hash}
+	want := hashKey.Address()
+	require.Len(t, want, 63)
+	require.Equal(t, byte('R'), want[0])
+
 	source := xdr.MustMuxedAddress("GDRW375MAYR46ODGF2WGANQC2RRZL7O246DYHHCGWTV2RE7IHE2QUQLD")
-	operation := transactionOperationWrapper{
-		index: 0,
-		transaction: ingest.LedgerTransaction{
-			UnsafeMeta: xdr.TransactionMeta{
-				V: 2,
-				V2: &xdr.TransactionMetaV2{
-					Operations: []xdr.OperationMeta{{}},
-				},
+	wrap := func(body xdr.OperationBody) transactionOperationWrapper {
+		return transactionOperationWrapper{
+			transaction: ingest.LedgerTransaction{
+				UnsafeMeta: xdr.TransactionMeta{V: 2, V2: &xdr.TransactionMetaV2{Operations: []xdr.OperationMeta{{}}}},
+				Result: xdr.TransactionResultPair{Result: xdr.TransactionResult{
+					Result: xdr.TransactionResultResult{Code: xdr.TransactionResultCodeTxSuccess},
+				}},
 			},
-			Result: xdr.TransactionResultPair{
-				Result: xdr.TransactionResult{
-					Result: xdr.TransactionResultResult{
-						Code: xdr.TransactionResultCodeTxSuccess,
-					},
-				},
-			},
-		},
-		operation: xdr.Operation{
-			SourceAccount: &source,
-			Body: xdr.OperationBody{
-				Type:               xdr.OperationTypeRegisterMlDsaKey,
-				RegisterMlDsaKeyOp: &xdr.RegisterMlDsaKeyOp{PublicKey: pk},
-			},
-		},
-		ledgerSequence: 1,
+			operation:      xdr.Operation{SourceAccount: &source, Body: body},
+			ledgerSequence: 1,
+		}
 	}
+	for _, key := range []xdr.SignerKey{
+		{Type: xdr.SignerKeyTypeSignerKeyTypePublicKey, PublicKey: &pk},
+		hashKey,
+	} {
+		setOptions := wrap(xdr.OperationBody{
+			Type:         xdr.OperationTypeSetOptions,
+			SetOptionsOp: &xdr.SetOptionsOp{Signer: &xdr.Signer{Key: key, Weight: 3}},
+		})
+		details, err := setOptions.Details()
+		require.NoError(t, err)
+		assert.Equal(t, map[string]interface{}{"signer_key": want, "signer_weight": xdr.Uint32(3)}, details)
 
-	details, err := operation.Details()
-	require.NoError(t, err)
-	signerKey := strkey.MustEncode(strkey.VersionByteMlDsa65, keyID[:])
-	assert.Equal(t, map[string]interface{}{
-		"key_id":     hex.EncodeToString(keyID[:]),
-		"signer_key": signerKey,
-	}, details)
-	assert.Len(t, signerKey, 56)
-	assert.Equal(t, byte('R'), signerKey[0])
-
-	participants, err := operation.Participants()
-	require.NoError(t, err)
-	assert.Equal(t, []xdr.AccountId{source.ToAccountId()}, participants)
+		revoke := wrap(xdr.OperationBody{
+			Type: xdr.OperationTypeRevokeSponsorship,
+			RevokeSponsorshipOp: &xdr.RevokeSponsorshipOp{
+				Type:   xdr.RevokeSponsorshipTypeRevokeSponsorshipSigner,
+				Signer: &xdr.RevokeSponsorshipOpSigner{AccountId: source.ToAccountId(), SignerKey: key},
+			},
+		})
+		details, err = revoke.Details()
+		require.NoError(t, err)
+		assert.Equal(t, want, details["signer_key"])
+	}
 }
