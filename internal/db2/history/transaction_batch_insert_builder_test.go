@@ -287,7 +287,7 @@ func TestTransactionToRowV2Envelopes(t *testing.T) {
 	legacy := xdr.DecoratedSignature{Hint: xdr.SignatureHint{1, 2, 3, 4}, Signature: bytes.Repeat([]byte{0xaa}, 64)}
 	keyed := xdr.Ed25519KeyedSignature{Ed25519: xdr.Uint256{7}}
 	copy(keyed.Signature[:], bytes.Repeat([]byte{0xbb}, 64))
-	mlDsa := xdr.MlDsa65Signature{KeyId: xdr.Hash{9}, Scope: xdr.SignatureScope{1}}
+	mlDsa := xdr.MlDsa65Signature{KeyId: xdr.Hash{9}}
 	copy(mlDsa.Signature[:], bytes.Repeat([]byte{0xcc}, 3309))
 	mixed := []xdr.TransactionSignature{
 		{Type: xdr.TransactionSignatureTypeTxSignatureLegacy, Legacy: &legacy},
@@ -409,7 +409,7 @@ func TestInsertTransactionMlDsaSignatures(t *testing.T) {
 	test.ResetHorizonDB(t, tt.HorizonDB)
 	q := &Q{tt.HorizonSession()}
 
-	mlDsa := xdr.MlDsa65Signature{KeyId: xdr.Hash{9}, Scope: xdr.SignatureScope{1}}
+	mlDsa := xdr.MlDsa65Signature{KeyId: xdr.Hash{9}}
 	copy(mlDsa.Signature[:], bytes.Repeat([]byte{0xcc}, 3309))
 	hash := xdr.Hash{1, 2, 3}
 	tx := ingest.LedgerTransaction{
