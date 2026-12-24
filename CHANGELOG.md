@@ -6,7 +6,7 @@ file. This project adheres to [Semantic Versioning](http://semver.org/).
 ## Unreleased
 
 ### Added
-- Protocol 31 support (CAP-0091): ingestion and `/transactions` accept V2 and fee-bump V2 envelopes; keyed Ed25519 signatures appear in `signatures` as base64 signature bytes like legacy ones.
+- Protocol 31 support (CAP-0091): ingestion and `/transactions` accept V2 and fee-bump V2 envelopes; their signatures appear in `signatures` as base64: signature bytes for keyed Ed25519 and the preimage for hash(x), as in V1 envelopes.
 - Protocol 31 (CAP-0092): ML-DSA-65 account signers. `set_options` adds one by its full public key and changes or removes it by its hash; `signer_key` (also in `revoke_sponsorship` and extra signers) always shows the hash form as an `R…` strkey (account signer type `signer_public_key_hash`), never the full key. ML-DSA signatures appear in transaction `signatures` (base64 signature bytes). A migration widens `history_transactions` signature columns to `text[]`; it rewrites the table.
 
 ### Breaking Changes

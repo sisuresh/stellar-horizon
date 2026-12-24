@@ -222,6 +222,14 @@ func TestCoreLCMMuxedContractDestination(t *testing.T) {
 	}
 }
 
+func decoratedStrings(sigs []xdr.DecoratedSignature) []string {
+	out := make([]string, len(sigs))
+	for i, sig := range sigs {
+		out[i] = base64.StdEncoding.EncodeToString(sig.Signature)
+	}
+	return out
+}
+
 func expectedSignatures(sigs []xdr.TransactionSignature) []string {
 	out := make([]string, len(sigs))
 	for i, sig := range sigs {
@@ -233,7 +241,7 @@ func expectedSignatures(sigs []xdr.TransactionSignature) []string {
 			mlDsa := sig.MustMlDsa65()
 			out[i] = base64.StdEncoding.EncodeToString(mlDsa.Signature[:])
 		default:
-			out[i] = base64.StdEncoding.EncodeToString(sig.MustLegacy().Signature)
+			out[i] = base64.StdEncoding.EncodeToString(sig.MustPreimage())
 		}
 	}
 	return out
@@ -297,37 +305,25 @@ func TestCoreLCMV2Envelopes(t *testing.T) {
 				}
 
 				var fb xdr.FeeBumpTransaction
-				var outer []xdr.TransactionSignature
+				var outer, inner []string
 				if env.Type == xdr.EnvelopeTypeEnvelopeTypeTxFeeBumpV2 {
 					seen["fee bump v2"]++
-					fb, outer = env.FeeBumpV2.Tx, env.FeeBumpV2.Signatures
+					fb, outer = env.FeeBumpV2.Tx, expectedSignatures(env.FeeBumpV2.Signatures)
 				} else {
 					seen["fee bump, v2 inner"]++
-					fb = env.FeeBump.Tx
-					for i := range env.FeeBump.Signatures {
-						outer = append(outer, xdr.TransactionSignature{
-							Type:   xdr.TransactionSignatureTypeTxSignatureLegacy,
-							Legacy: &env.FeeBump.Signatures[i],
-						})
-					}
+					fb, outer = env.FeeBump.Tx, decoratedStrings(env.FeeBump.Signatures)
 				}
-				var inner []xdr.TransactionSignature
 				if fb.InnerTx.Type == xdr.EnvelopeTypeEnvelopeTypeTxV2 {
-					inner = fb.InnerTx.V2.Signatures
+					inner = expectedSignatures(fb.InnerTx.V2.Signatures)
 				} else {
-					for i := range fb.InnerTx.V1.Signatures {
-						inner = append(inner, xdr.TransactionSignature{
-							Type:   xdr.TransactionSignatureTypeTxSignatureLegacy,
-							Legacy: &fb.InnerTx.V1.Signatures[i],
-						})
-					}
+					inner = decoratedStrings(fb.InnerTx.V1.Signatures)
 				}
 				innerHash := tx.Result.InnerHash()
 				require.Equal(t, hex.EncodeToString(innerHash[:]), row.InnerTransactionHash.String)
 				require.Equal(t, fb.FeeSource.ToAccountId().Address(), row.FeeAccount.String)
 				require.Equal(t, int64(fb.Fee), row.NewMaxFee.Int64)
-				requireSignatures(t, expectedSignatures(outer), row.Signatures)
-				requireSignatures(t, expectedSignatures(inner), row.InnerSignatures)
+				requireSignatures(t, outer, row.Signatures)
+				requireSignatures(t, inner, row.InnerSignatures)
 			}
 		})
 	}

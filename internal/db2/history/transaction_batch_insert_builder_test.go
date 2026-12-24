@@ -284,25 +284,27 @@ func TestTransactionToMap_Preconditions(t *testing.T) {
 func TestTransactionToRowV2Envelopes(t *testing.T) {
 	source := xdr.MustMuxedAddress("GD6WNNTW664WH7FXC5RUMUTF7P5QSURC2IT36VOQEEGFZ4UWUEQGECAL")
 	feeSource := xdr.MustMuxedAddress("GCE4HENKZ3ZIHQY4VEYCVX5ZE5LNDIN3FH4MHZCWFKXQZGQIOGAO77CN")
-	legacy := xdr.DecoratedSignature{Hint: xdr.SignatureHint{1, 2, 3, 4}, Signature: bytes.Repeat([]byte{0xaa}, 64)}
+	decorated := xdr.DecoratedSignature{Hint: xdr.SignatureHint{1, 2, 3, 4}, Signature: bytes.Repeat([]byte{0xaa}, 64)}
 	keyed := xdr.Ed25519KeyedSignature{Ed25519: xdr.Uint256{7}}
 	copy(keyed.Signature[:], bytes.Repeat([]byte{0xbb}, 64))
 	mlDsa := xdr.MlDsa65Signature{KeyId: xdr.Hash{9}}
 	copy(mlDsa.Signature[:], bytes.Repeat([]byte{0xcc}, 3309))
+	preimage := []byte("preimage")
 	mixed := []xdr.TransactionSignature{
-		{Type: xdr.TransactionSignatureTypeTxSignatureLegacy, Legacy: &legacy},
+		{Type: xdr.TransactionSignatureTypeTxSignatureHashX, Preimage: &preimage},
 		{Type: xdr.TransactionSignatureTypeTxSignatureEd25519, Ed25519: &keyed},
 		{Type: xdr.TransactionSignatureTypeTxSignatureMlDsa65, MlDsa65: &mlDsa},
 	}
-	legacyOnly := []xdr.TransactionSignature{{Type: xdr.TransactionSignatureTypeTxSignatureLegacy, Legacy: &legacy}}
+	keyedOnly := []xdr.TransactionSignature{{Type: xdr.TransactionSignatureTypeTxSignatureEd25519, Ed25519: &keyed}}
 	b64 := func(b byte) string { return base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{b}, 64)) }
-	wantMixed := pq.StringArray{b64(0xaa), b64(0xbb), base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0xcc}, 3309))}
-	wantLegacy := pq.StringArray{b64(0xaa)}
+	wantMixed := pq.StringArray{base64.StdEncoding.EncodeToString(preimage), b64(0xbb), base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0xcc}, 3309))}
+	wantDecorated := pq.StringArray{b64(0xaa)}
+	wantKeyed := pq.StringArray{b64(0xbb)}
 
 	innerTx := xdr.Transaction{SourceAccount: source, Fee: 100, SeqNum: 1}
 	v1Inner := xdr.FeeBumpTransactionInnerTx{
 		Type: xdr.EnvelopeTypeEnvelopeTypeTx,
-		V1:   &xdr.TransactionV1Envelope{Tx: innerTx, Signatures: []xdr.DecoratedSignature{legacy}},
+		V1:   &xdr.TransactionV1Envelope{Tx: innerTx, Signatures: []xdr.DecoratedSignature{decorated}},
 	}
 	v2Inner := xdr.FeeBumpTransactionInnerTx{
 		Type: xdr.EnvelopeTypeEnvelopeTypeTxV2,
@@ -361,12 +363,12 @@ func TestTransactionToRowV2Envelopes(t *testing.T) {
 		outer, inner pq.StringArray
 	}{
 		{
-			name: "legacy fee bump, v2 inner",
+			name: "v1 fee bump, v2 inner",
 			envelope: xdr.TransactionEnvelope{
 				Type:    xdr.EnvelopeTypeEnvelopeTypeTxFeeBump,
-				FeeBump: &xdr.FeeBumpTransactionEnvelope{Tx: feeBump(v2Inner), Signatures: []xdr.DecoratedSignature{legacy}},
+				FeeBump: &xdr.FeeBumpTransactionEnvelope{Tx: feeBump(v2Inner), Signatures: []xdr.DecoratedSignature{decorated}},
 			},
-			outer: wantLegacy, inner: wantMixed,
+			outer: wantDecorated, inner: wantMixed,
 		},
 		{
 			name: "v2 fee bump, v1 inner",
@@ -374,15 +376,15 @@ func TestTransactionToRowV2Envelopes(t *testing.T) {
 				Type:      xdr.EnvelopeTypeEnvelopeTypeTxFeeBumpV2,
 				FeeBumpV2: &xdr.FeeBumpTransactionV2Envelope{Tx: feeBump(v1Inner), Signatures: mixed},
 			},
-			outer: wantMixed, inner: wantLegacy,
+			outer: wantMixed, inner: wantDecorated,
 		},
 		{
 			name: "v2 fee bump, v2 inner",
 			envelope: xdr.TransactionEnvelope{
 				Type:      xdr.EnvelopeTypeEnvelopeTypeTxFeeBumpV2,
-				FeeBumpV2: &xdr.FeeBumpTransactionV2Envelope{Tx: feeBump(v2Inner), Signatures: legacyOnly},
+				FeeBumpV2: &xdr.FeeBumpTransactionV2Envelope{Tx: feeBump(v2Inner), Signatures: keyedOnly},
 			},
-			outer: wantLegacy, inner: wantMixed,
+			outer: wantKeyed, inner: wantMixed,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
